@@ -30,7 +30,7 @@ import {
 } from "./model";
 import { Icon, Badge, fmt, type Props } from "./Home";
 import { byDate, check } from "./check";
-type Edit = Props & {
+export type Edit = Props & {
   put: (i: Item) => void;
   del: (i: Item) => void;
   add: (k: number, i?: Item) => void;
@@ -144,7 +144,8 @@ export function Editor({
   open,
   go,
   add,
-}: Edit & { item: Item }) {
+  embedded = false,
+}: Edit & { item: Item; embedded?: boolean }) {
   const i = structuredClone(item),
     k = i.kind;
   const commit = () => put(i);
@@ -374,43 +375,49 @@ export function Editor({
   const name = (id: string) => lookup(id)?.name || "—";
   const [lang, setLang] = useState<"ru" | "en">("ru");
   const linked = p.items.filter((v) => v.fromId === i.id || v.toId === i.id);
-  const problems = check(p).filter((v) => v.i.id === i.id);
+  const [offset, setOffset] = useState(0);
+  const problems = embedded ? [] : check(p).filter((v) => v.i.id === i.id);
   return (
     <>
-      <div className="flex">
-        <button onClick={() => go(k)}>
-          <ArrowLeft />
-          {kinds[k]}
-        </button>
-        <div className="grow" />
-        <button
-          title="Дублировать"
-          onClick={() =>
-            add(k, {
-              ...i,
-              id: uuid(),
-              created: now(),
-              name: i.name + " • копия",
-              x: null,
-              y: null,
-            })
-          }
-        >
-          <Copy />
-        </button>
-        <button className="danger" title="Удалить" onClick={() => del(item)}>
-          <Trash2 />
-        </button>
-      </div>
-      <div className="edit">
+      {!embedded && (
+        <div className="flex">
+          <button onClick={() => go(k)}>
+            <ArrowLeft />
+            {kinds[k]}
+          </button>
+          <div className="grow" />
+          <button
+            title="Дублировать"
+            onClick={() =>
+              add(k, {
+                ...i,
+                id: uuid(),
+                created: now(),
+                name: i.name + " • копия",
+                x: null,
+                y: null,
+              })
+            }
+          >
+            <Copy />
+          </button>
+          <button className="danger" title="Удалить" onClick={() => del(item)}>
+            <Trash2 />
+          </button>
+        </div>
+      )}
+      <div className={embedded ? "embedded" : "edit"}>
         <section className="panel form">
-          <h2>{k === 6 ? i.book : single[k]}</h2>
+          {!embedded && <h2>{k === 6 ? i.book : single[k]}</h2>}
           <div className="grid">
             {f("name", "Внутреннее название")}
             {f("status", "Статус", statuses)}
-            {k < 6 && f("cityId", "Город (— все)", dict(0))}
-            {(k === 3 || k === 4) && f("locationId", "Локация", dict(1))}
-            {[0, 3, 4].includes(k) &&
+            {!embedded && k < 6 && f("cityId", "Город (— все)", dict(0))}
+            {!embedded &&
+              (k === 3 || k === 4) &&
+              f("locationId", "Локация", dict(1))}
+            {!embedded &&
+              [0, 3, 4].includes(k) &&
               f(
                 "categoryId",
                 "Категория",
@@ -418,17 +425,23 @@ export function Editor({
               )}
             {k === 4 && (
               <>
-                {f("speakerId", "Персонаж", dict(2))}
+                {!embedded && f("speakerId", "Персонаж", dict(2))}
                 {f("triggerId", "Триггер", dict(10))}
                 {f("priority", "Приоритет", "number")}
               </>
             )}
           </div>
-          {local(
-            i.title,
-            k === 2 ? "Название передачи" : k === 6 ? "Название" : "Заголовок",
-          )}
-          {[0, 3, 4].includes(k) &&
+          {!embedded &&
+            local(
+              i.title,
+              k === 2
+                ? "Название передачи"
+                : k === 6
+                  ? "Название"
+                  : "Заголовок",
+            )}
+          {!embedded &&
+            [0, 3, 4].includes(k) &&
             local(
               i.body,
               ["Основной текст", "", "", "Описание", "Реплика"][k],
@@ -460,11 +473,33 @@ export function Editor({
               </div>
             </>
           )}
-          {k === 1 && (
+          {!embedded && k === 1 && (
             <>
               {f("pool", "Пул для процедурного выпуска", "check")}
-              {[...Array(i.pool ? Math.max(3, i.articleIds.length) : 3)].map(
-                (_, j) => (
+              {i.pool && i.articleIds.length > 20 && (
+                <div className="flex">
+                  <button
+                    disabled={offset === 0}
+                    onClick={() => setOffset(offset - 20)}
+                  >
+                    Назад
+                  </button>
+                  {offset + 1}–{Math.min(offset + 20, i.articleIds.length)} из{" "}
+                  {i.articleIds.length}
+                  <button
+                    disabled={offset + 20 >= i.articleIds.length}
+                    onClick={() => setOffset(offset + 20)}
+                  >
+                    Далее
+                  </button>
+                </div>
+              )}
+              {Array.from(
+                { length: i.pool ? Math.max(3, i.articleIds.length) : 3 },
+                (_, j) => j,
+              )
+                .slice(i.pool ? offset : 0, (i.pool ? offset : 0) + 20)
+                .map((j) => (
                   <div key={j}>
                     {field(
                       i.articleIds,
@@ -476,6 +511,8 @@ export function Editor({
                       <button
                         onClick={() => {
                           i.articleIds.splice(j, 1);
+                          if (offset >= i.articleIds.length)
+                            setOffset(Math.max(0, offset - 20));
                           commit();
                         }}
                       >
@@ -483,11 +520,11 @@ export function Editor({
                       </button>
                     )}
                   </div>
-                ),
-              )}
+                ))}
               {i.pool && (
                 <button
                   onClick={() => {
+                    setOffset(Math.floor(i.articleIds.length / 20) * 20);
                     i.articleIds.push("");
                     commit();
                   }}
@@ -511,7 +548,7 @@ export function Editor({
           )}
           {k === 2 && (
             <div className="grid">
-              {f("stationId", "Радиостанция", dict(3))}
+              {!embedded && f("stationId", "Радиостанция", dict(3))}
               {f("programId", "Передача", dict(4))}
               {f("format", "Тип передачи")}
               {f("time", "Время трансляции")}
@@ -528,7 +565,7 @@ export function Editor({
                 (l) => (
                   <>
                     {field(l, "speakerId", "Говорящий", dict(2))}
-                    {local(l.text, "Текст", true)}
+                    {!embedded && local(l.text, "Текст", true)}
                     {field(l, "notes", "Заметки")}
                   </>
                 ),
@@ -544,8 +581,8 @@ export function Editor({
               <h3>Действия игрока</h3>
               {rows(i.choices, "Вариант", newChoice, (c) => (
                 <>
-                  {local(c.label, "Кнопка")}
-                  {local(c.result, "Результат", true)}
+                  {!embedded && local(c.label, "Кнопка")}
+                  {!embedded && local(c.result, "Результат", true)}
                   {conditions(c.conditions)}
                   {field(c, "chance", "Шанс успеха, %", "number")}
                   <h4>Успех</h4>
@@ -620,75 +657,79 @@ export function Editor({
           {k < 5 && f("repeat", "Повторяемость")}
           {f("tags", "Теги")}
           {f("notes", "Заметки разработчика", "area")}
-          <small>
-            {i.id} · Создано {fmt(i.created)} · Изменено {fmt(i.modified)}
-          </small>
+          {!embedded && (
+            <small>
+              {i.id} · Создано {fmt(i.created)} · Изменено {fmt(i.modified)}
+            </small>
+          )}
         </section>
-        <div className="stack">
-          {k < 5 && (
-            <section className="panel preview">
-              <header>
-                Предпросмотр
-                <button onClick={() => setLang(lang === "ru" ? "en" : "ru")}>
-                  {lang.toUpperCase()}
+        {!embedded && (
+          <div className="stack">
+            {k < 5 && (
+              <section className="panel preview">
+                <header>
+                  Предпросмотр
+                  <button onClick={() => setLang(lang === "ru" ? "en" : "ru")}>
+                    {lang.toUpperCase()}
+                  </button>
+                </header>
+                {k === 1 ? (
+                  <div className="paper">
+                    <h2>{i.title[lang] || "Speculator"}</h2>
+                    {i.articleIds.slice(0, 3).map((id, j) => (
+                      <div key={j}>
+                        <h3>{lookup(id)?.title[lang]}</h3>
+                        <p>{lookup(id)?.body[lang]}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    <h3>{i.title[lang]}</h3>
+                    <p>{i.body[lang]}</p>
+                    {i.lines.map((l, j) => (
+                      <p key={j}>
+                        <b>{name(l.speakerId)}</b> · {l.text[lang]}
+                      </p>
+                    ))}
+                    {i.choices.map((c, j) => (
+                      <p key={j}>
+                        <b>{c.label[lang]}</b> → {c.result[lang]}
+                      </p>
+                    ))}
+                  </>
+                )}
+              </section>
+            )}
+            {k < 5 && (
+              <section className="panel">
+                <header>Сюжетные связи</header>
+                {linked.map((l) => (
+                  <button key={l.id} onClick={() => open(l)}>
+                    {name(l.fromId)} → {name(l.toId)}
+                  </button>
+                ))}
+                <button
+                  onClick={() =>
+                    add(5, { ...make(5, i.name + " → …"), fromId: i.id })
+                  }
+                >
+                  <Plus />
+                  Связь
                 </button>
-              </header>
-              {k === 1 ? (
-                <div className="paper">
-                  <h2>{i.title[lang] || "Speculator"}</h2>
-                  {i.articleIds.slice(0, 3).map((id, j) => (
-                    <div key={j}>
-                      <h3>{lookup(id)?.title[lang]}</h3>
-                      <p>{lookup(id)?.body[lang]}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <>
-                  <h3>{i.title[lang]}</h3>
-                  <p>{i.body[lang]}</p>
-                  {i.lines.map((l, j) => (
-                    <p key={j}>
-                      <b>{name(l.speakerId)}</b> · {l.text[lang]}
-                    </p>
-                  ))}
-                  {i.choices.map((c, j) => (
-                    <p key={j}>
-                      <b>{c.label[lang]}</b> → {c.result[lang]}
-                    </p>
-                  ))}
-                </>
-              )}
-            </section>
-          )}
-          {k < 5 && (
-            <section className="panel">
-              <header>Сюжетные связи</header>
-              {linked.map((l) => (
-                <button key={l.id} onClick={() => open(l)}>
-                  {name(l.fromId)} → {name(l.toId)}
-                </button>
-              ))}
-              <button
-                onClick={() =>
-                  add(5, { ...make(5, i.name + " → …"), fromId: i.id })
-                }
-              >
-                <Plus />
-                Связь
-              </button>
-            </section>
-          )}
-          {problems.length > 0 && (
-            <section className="panel">
-              {problems.map((e, j) => (
-                <p key={j}>
-                  {e.warn ? "⚠" : "⛔"} {e.msg}
-                </p>
-              ))}
-            </section>
-          )}
-        </div>
+              </section>
+            )}
+            {problems.length > 0 && (
+              <section className="panel">
+                {problems.map((e, j) => (
+                  <p key={j}>
+                    {e.warn ? "⚠" : "⛔"} {e.msg}
+                  </p>
+                ))}
+              </section>
+            )}
+          </div>
+        )}
       </div>
     </>
   );

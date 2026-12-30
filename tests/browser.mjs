@@ -8,6 +8,12 @@ const browser = await chromium.launch({
 try {
   const url = process.env.URL || "http://localhost:4173";
   const errors = [];
+  async function advanced(page) {
+    await page.getByRole("button", { name: "Расширенный режим" }).click();
+    if (!(await page.locator("aside").isVisible()))
+      await page.getByRole("button", { name: "Меню", exact: true }).click();
+    await page.getByRole("button", { name: "Главная" }).click();
+  }
   async function load(width) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     page.setDefaultTimeout(12000);
@@ -25,6 +31,7 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await advanced(page);
     return page;
   }
   let page = await load(1440);
@@ -98,6 +105,7 @@ try {
   await select("Цель", 5);
   await page.waitForTimeout(600);
   await page.reload();
+  await advanced(page);
   await page.waitForSelector("h1");
   await click("Настройки проекта");
   await click("Создать снимок");
@@ -118,13 +126,11 @@ try {
   await page.waitForSelector(".react-flow__node");
   page = await load(390);
   await projects();
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "test.scp",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(before)),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "test.scp",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(before)),
+  });
   await click("Открыть проект");
   const after = await scp();
   assert.deepEqual(after, before);
@@ -139,6 +145,7 @@ try {
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await page.context().setOffline(true);
     await page.reload();
+    await advanced(page);
     await page.waitForSelector("h1");
     console.log("Offline reload OK");
   }

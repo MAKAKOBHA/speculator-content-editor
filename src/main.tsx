@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   House,
@@ -26,6 +26,10 @@ import {
 import "@fontsource-variable/inter";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
+import "./writer.css";
+import { Writer, simpleBooks, recent } from "./Writer";
+import { City } from "./City";
+import { FolderOpen, SlidersHorizontal, Ellipsis } from "lucide-react";
 import {
   create,
   make,
@@ -80,8 +84,9 @@ start().catch((e) =>
 function App({ all, initial }: { all: Project[]; initial: Project }) {
   const [p, set] = useState(initial),
     [catalog, setCatalog] = useState(all),
-    [k, page] = useState(-1),
-    [id, select] = useState(""),
+    [simple, mode] = useState(true),
+    [k, page] = useState(0),
+    [id, select] = useState(() => recent(initial, 0)),
     [dialog, modal] = useState(""),
     [drawer, toggle] = useState(false),
     [q, query] = useState(""),
@@ -101,19 +106,35 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
     timer = useRef(0),
     lastEdit = useRef(0);
   const item = p.items.find((i) => i.id === id);
-  const go = (j: number) => {
+  const go = useCallback((j: number) => {
     page(j);
     select("");
     modal("");
     toggle(false);
     query("");
     window.scrollTo(0, 0);
-  };
-  const open = (i: Item) => {
-    lastEdit.current = 0;
-    go(i.kind);
-    select(i.id);
-  };
+  }, []);
+  function navigate(j: number) {
+    go(j);
+    if (simple && j < 5) select(recent(p, j));
+  }
+  function changeMode() {
+    window.scrollTo(0, 0);
+    mode(!simple);
+    toggle(false);
+    if (!simple && (k < 0 || k === 5 || k > 6)) go(0);
+    if (!simple && k === 6 && item && !simpleBooks.includes(item.book)) go(6);
+  }
+  const open = useCallback(
+    (i: Item) => {
+      if (i.kind === 5 || (i.kind === 6 && !simpleBooks.includes(i.book)))
+        mode(false);
+      lastEdit.current = 0;
+      go(i.kind);
+      select(i.id);
+    },
+    [go],
+  );
   function notify(s: string) {
     msg(s);
     clearTimeout(timer.current);
@@ -157,6 +178,17 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
       update(v, false);
     }
   }
+  function batch(...records: Item[]) {
+    const changed = new Map(
+      records.map((i) => [i.id, { ...i, modified: now() }]),
+    );
+    const items = p.items.map((old) => {
+      const next = changed.get(old.id);
+      changed.delete(old.id);
+      return next || old;
+    });
+    update({ ...p, items: [...items, ...changed.values()] });
+  }
   function put(i: Item) {
     update({
       ...p,
@@ -183,7 +215,7 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
       );
     if (confirm("Удалить «" + i.name + "»?")) {
       update({ ...p, items: p.items.filter((v) => v !== i) });
-      go(i.kind);
+      if (i.id === id || k === 5) go(i.kind);
       notify("Удалено");
     }
   }
@@ -205,7 +237,8 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
       undo.current = [];
       redo.current = [];
       status("Сохранено");
-      go(-1);
+      go(simple ? 0 : -1);
+      if (simple) select(recent(v, 0));
       notify("Проект открыт");
     } catch (e) {
       alert(String(e));
@@ -279,7 +312,7 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
       receive(v);
       choose([]);
       overwrite(false);
-      modal("Импорт проекта");
+      modal(dialog === "Объединить проекты" ? "Объединение" : "Импорт проекта");
     } catch (e) {
       alert("Не удалось прочитать файл. " + String(e));
     }
@@ -304,9 +337,14 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
     "Локализация",
     "Настройки проекта",
   ];
-  const list = p.items
-    .filter((i) => JSON.stringify(i).toLowerCase().includes(q.toLowerCase()))
-    .sort(byDate);
+  const list = !["Поиск по проекту", "Все материалы"].includes(dialog)
+    ? []
+    : p.items
+        .filter(
+          (i) =>
+            !q || JSON.stringify(i).toLowerCase().includes(q.toLowerCase()),
+        )
+        .sort(byDate);
   const issues = dialog === "Проверка проекта" ? check(p) : [];
   const output =
     dialog === "Экспорт для игры" ? game(p, categories, city, ready) : null;
@@ -327,7 +365,13 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
     notify("Файл .scp подготовлен");
   };
   return (
-    <div className={"app " + (p.settings.dark ? "dark" : "light")}>
+    <div
+      className={
+        "app " +
+        (simple ? "simple " : "") +
+        (p.settings.dark ? "dark" : "light")
+      }
+    >
       {drawer && <div className="shade" onClick={() => toggle(false)} />}
       <aside className={drawer ? "show" : ""}>
         <div className="brand">
@@ -337,37 +381,55 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
           </div>
         </div>
         <nav>
-          {nav.map((I, j) => (
-            <React.Fragment key={j}>
-              {[1, 6].includes(j) && (
-                <h5>{j === 1 ? "Контент" : "Инструменты"}</h5>
-              )}
-              <button
-                className={
-                  k === pages[j] || (k === 1 && j === 1) ? "active" : ""
-                }
-                onClick={() => go(pages[j])}
-              >
-                <I />
-                {title[j]}
-              </button>
-            </React.Fragment>
-          ))}
+          {nav.map((I, j) =>
+            simple && ![1, 2, 3, 4, 6].includes(j) ? null : (
+              <React.Fragment key={j}>
+                {!simple && [1, 6].includes(j) && (
+                  <h5>{j === 1 ? "Контент" : "Инструменты"}</h5>
+                )}
+                <button
+                  className={
+                    k === pages[j] || (k === 1 && j === 1) ? "active" : ""
+                  }
+                  onClick={() => navigate(pages[j])}
+                >
+                  <I />
+                  {simple
+                    ? [
+                        "",
+                        "Газеты",
+                        "Радио",
+                        "События",
+                        "Реплики NPC",
+                        "",
+                        "Справочники",
+                      ][j]
+                    : title[j]}
+                </button>
+              </React.Fragment>
+            ),
+          )}
         </nav>
-        <footer>
-          <button onClick={() => modal("Проверка проекта")}>
-            <CheckCheck />
-            Проверка проекта
-          </button>
-          <button
-            onClick={() =>
-              update({ ...p, settings: { dark: !p.settings.dark } })
-            }
-          >
-            {p.settings.dark ? <Sun /> : <Moon />}
-            {p.settings.dark ? "Светлая" : "Тёмная"} тема
-          </button>
-        </footer>
+        {simple ? (
+          <div className="skyline">
+            <City />
+          </div>
+        ) : (
+          <footer>
+            <button onClick={() => modal("Проверка проекта")}>
+              <CheckCheck />
+              Проверка проекта
+            </button>
+            <button
+              onClick={() =>
+                update({ ...p, settings: { dark: !p.settings.dark } })
+              }
+            >
+              {p.settings.dark ? <Sun /> : <Moon />}
+              {p.settings.dark ? "Светлая" : "Тёмная"} тема
+            </button>
+          </footer>
+        )}
       </aside>
       <main>
         <div className="top">
@@ -383,59 +445,135 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
             <span>{p.name}</span>
             <ChevronDown size={15} />
           </button>
+          {simple ? (
+            <>
+              <button className="w-open" onClick={() => modal("Проекты")}>
+                <FolderOpen />
+                Открыть проект
+              </button>
+              <button
+                className="w-save"
+                title="Скачать переносимую копию всего проекта .scp"
+                onClick={projectFile}
+              >
+                <Download />
+                Сохранить в файл
+              </button>
+              <button
+                className="w-search"
+                onClick={() => {
+                  query("");
+                  modal("Поиск по проекту");
+                }}
+              >
+                <Search />
+                Поиск
+              </button>
+              <span
+                className={
+                  "w-saved " + (state === "Сохранено" ? "" : "pending")
+                }
+                role="status"
+                aria-label={state}
+                title="Автосохранение в этом браузере"
+              >
+                <CloudCheck />
+                <span>
+                  {state === "Сохранено" ? "Сохранено в браузере" : state}
+                </span>
+              </span>
+            </>
+          ) : (
+            <>
+              <button
+                className="search"
+                aria-label="Поиск по проекту"
+                onClick={() => {
+                  query("");
+                  modal("Поиск по проекту");
+                }}
+              >
+                <Search />
+                <span>Поиск по проекту</span>
+                <kbd>Ctrl K</kbd>
+              </button>
+              <div className="tools">
+                {k !== -1 && (
+                  <>
+                    <button
+                      title="Отменить"
+                      disabled={!undo.current.length}
+                      onClick={() => history(true)}
+                    >
+                      <Undo2 />
+                    </button>
+                    <button
+                      title="Повторить"
+                      disabled={!redo.current.length}
+                      onClick={() => history(false)}
+                    >
+                      <Redo2 />
+                    </button>
+                  </>
+                )}
+                <button
+                  className="saved"
+                  title="Сохранить • Ctrl S"
+                  onClick={() => persist(p)}
+                >
+                  <CloudCheck />
+                  <span>{state}</span>
+                </button>
+                <button
+                  className="outline"
+                  aria-label="Экспорт"
+                  onClick={() => modal("Экспорт")}
+                >
+                  <Download />
+                  <span>Экспорт</span>
+                  <ChevronDown size={14} />
+                </button>
+              </div>
+            </>
+          )}
           <button
-            className="search"
-            aria-label="Поиск по проекту"
-            onClick={() => {
-              query("");
-              modal("Поиск по проекту");
-            }}
+            className="mode"
+            aria-label={simple ? "Расширенный режим" : "Простой режим"}
+            title={
+              simple ? "Открыть расширенный режим" : "Вернуться в простой режим"
+            }
+            onClick={changeMode}
           >
-            <Search />
-            <span>Поиск по проекту</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-          <div className="tools">
-            {k !== -1 && (
+            <SlidersHorizontal />
+            {simple ? (
               <>
-                <button
-                  title="Отменить"
-                  disabled={!undo.current.length}
-                  onClick={() => history(true)}
-                >
-                  <Undo2 />
-                </button>
-                <button
-                  title="Повторить"
-                  disabled={!redo.current.length}
-                  onClick={() => history(false)}
-                >
-                  <Redo2 />
-                </button>
+                <span>Расширенный режим</span>
+                <strong>Режим</strong>
               </>
+            ) : (
+              "Простой режим"
             )}
-            <button
-              className="saved"
-              title="Сохранить • Ctrl S"
-              onClick={() => persist(p)}
-            >
-              <CloudCheck />
-              <span>{state}</span>
+          </button>
+          {simple && (
+            <button className="w-more" onClick={() => modal("Ещё")}>
+              <Ellipsis />
+              Ещё
             </button>
-            <button
-              className="outline"
-              aria-label="Экспорт"
-              onClick={() => modal("Экспорт")}
-            >
-              <Download />
-              <span>Экспорт</span>
-              <ChevronDown size={14} />
-            </button>
-          </div>
+          )}
         </div>
-        {state !== "Сохранено" && <small className="mobile">{state}</small>}
+        {state !== "Сохранено" && (!simple || state === "Ошибка записи") && (
+          <small className="mobile">{state}</small>
+        )}
         <article key={k + "-" + p.id}>
-          {k === -1 ? (
+          {simple && k !== 8 ? (
+            <Writer
+              {...props}
+              batch={batch}
+              item={item}
+              k={k}
+              navigate={navigate}
+            />
+          ) : k === -1 ? (
             <Home {...props} />
           ) : k === 8 ? (
             <div className="panel form">
@@ -450,7 +588,7 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
                   }}
                 />
               </label>
-              <small>{p.id}</small>
+              {!simple && <small>{p.id}</small>}
               <div className="flex">
                 <button onClick={() => modal("Проекты")}>
                   <Folder />
@@ -547,15 +685,46 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
                 <X />
               </button>
             </header>
-            {dialog === "Проекты" && (
+            {dialog === "Ещё" && (
               <>
-                <button className="primary" onClick={newProject}>
-                  <Plus />
-                  Новый проект
+                <button onClick={newProject}>Новый проект</button>
+                <button onClick={() => modal("Объединить проекты")}>
+                  Объединить проекты
                 </button>
+                <button onClick={() => go(8)}>
+                  Настройки и резервные снимки
+                </button>
+                <button onClick={() => modal("Проверка проекта")}>
+                  Проверка проекта
+                </button>
+                <button onClick={() => modal("Экспорт для игры")}>
+                  Экспорт для игры · JSON / ZIP
+                </button>
+                <button
+                  onClick={() => {
+                    update({ ...p, settings: { dark: !p.settings.dark } });
+                    modal("");
+                  }}
+                >
+                  {p.settings.dark ? "Светлая" : "Тёмная"} тема
+                </button>
+                <p>
+                  Автосохранение работает в этом браузере. Чтобы перенести
+                  проект на другое устройство, выберите «Сохранить в файл».
+                </p>
+              </>
+            )}
+            {["Проекты", "Объединить проекты"].includes(dialog) && (
+              <>
+                {dialog === "Проекты" && (
+                  <button className="primary" onClick={newProject}>
+                    <Plus />
+                    Новый проект
+                  </button>
+                )}
                 <label className="button">
                   <Upload />
-                  Открыть или объединить .scp
+                  {simple ? "Выбрать файл .scp" : "Открыть или объединить .scp"}
                   <input
                     hidden
                     type="file"
@@ -566,18 +735,22 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
                     }}
                   />
                 </label>
-                {catalog.map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => (v.id === p.id ? go(8) : switchTo(v))}
-                  >
-                    <HardDrive />
-                    {v.id === p.id ? p.name + " · Настройки" : v.name}
-                  </button>
-                ))}
-                <button onClick={() => switchTo(demo())}>
-                  Создать демопроект
-                </button>
+                {dialog === "Проекты" && (
+                  <>
+                    {catalog.map((v) => (
+                      <button
+                        key={v.id}
+                        onClick={() => (v.id === p.id ? go(8) : switchTo(v))}
+                      >
+                        <HardDrive />
+                        {v.id === p.id ? p.name + " · Настройки" : v.name}
+                      </button>
+                    ))}
+                    <button onClick={() => switchTo(demo())}>
+                      Создать демопроект
+                    </button>
+                  </>
+                )}
               </>
             )}
             {dialog === "Создать материал" &&
@@ -693,105 +866,130 @@ function App({ all, initial }: { all: Project[]; initial: Project }) {
                 ))}
               </>
             )}
-            {dialog === "Импорт проекта" && incoming && (
+            {["Импорт проекта", "Объединение"].includes(dialog) && incoming && (
               <>
                 <h3>
                   {incoming.name} · {incoming.items.length} записей
                 </h3>
-                <p>
-                  Ошибок при проверке{" "}
-                  {check(incoming).filter((x) => !x.warn).length}
-                </p>
-                <button
-                  className="primary"
-                  onClick={() => switchTo(exists ? copy(incoming) : incoming)}
-                >
-                  {exists ? "Открыть как копию" : "Открыть проект"}
-                </button>
-                {exists && (
-                  <button
-                    onClick={async () => {
-                      if (confirm("Заменить локальную версию с тем же UUID?")) {
-                        const old = catalog.find((x) => x.id === incoming.id)!;
-                        if (old.id !== p.id) await backup(old);
-                        void switchTo(incoming);
+                {dialog === "Импорт проекта" && (
+                  <>
+                    {!simple && (
+                      <p>
+                        Ошибок при проверке{" "}
+                        {check(incoming).filter((x) => !x.warn).length}
+                      </p>
+                    )}
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        switchTo(exists ? copy(incoming) : incoming)
                       }
-                    }}
-                  >
-                    Заменить локальную версию
-                  </button>
+                    >
+                      {exists ? "Открыть как копию" : "Открыть проект"}
+                    </button>
+                    {exists && (
+                      <button
+                        onClick={async () => {
+                          if (
+                            confirm(
+                              "Заменить существующий проект его версией из файла?",
+                            )
+                          ) {
+                            const old = catalog.find(
+                              (x) => x.id === incoming.id,
+                            )!;
+                            if (old.id !== p.id) await backup(old);
+                            void switchTo(incoming);
+                          }
+                        }}
+                      >
+                        Заменить локальную версию
+                      </button>
+                    )}
+                    {simple && (
+                      <button onClick={() => modal("Объединение")}>
+                        Выбрать материалы для объединения
+                      </button>
+                    )}
+                  </>
                 )}
-                <h3>Добавить в текущий проект</h3>
-                <p>
-                  Зависимости добавляются автоматически. Совпадающих UUID в
-                  файле{" "}
-                  {
-                    incoming.items.filter((i) =>
-                      p.items.some((v) => v.id === i.id),
-                    ).length
-                  }
-                </p>
-                <select
-                  value={+replace}
-                  onChange={(e) => overwrite(!!+e.target.value)}
-                >
-                  <option value="0">Сохранить местные версии</option>
-                  <option value="1">
-                    Заменить совпадения, включая зависимости
-                  </option>
-                </select>
-                <button
-                  disabled={!ids.length}
-                  onClick={async () => {
-                    try {
-                      const result = merge(p, incoming, ids, replace);
-                      if (
-                        confirm(
-                          "Объединить? Ошибок после слияния • " +
-                            check(result).filter((e) => !e.warn).length,
-                        )
-                      ) {
-                        await backup(p);
-                        update(result);
-                        go(-1);
-                        notify("Объединено");
+                {(!simple || dialog === "Объединение") && (
+                  <>
+                    <h3>Добавить в текущий проект</h3>
+                    <p>
+                      Зависимости добавляются автоматически. Совпадающих UUID в
+                      файле{" "}
+                      {
+                        incoming.items.filter((i) =>
+                          p.items.some((v) => v.id === i.id),
+                        ).length
                       }
-                    } catch (e) {
-                      alert(String(e));
-                    }
-                  }}
-                >
-                  Объединить ({ids.length})
-                </button>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={ids.length === incoming.items.length}
-                    onChange={(e) =>
-                      choose(
-                        e.target.checked ? incoming.items.map((i) => i.id) : [],
-                      )
-                    }
-                  />{" "}
-                  Все
-                </label>
-                {incoming.items.map((i) => (
-                  <label key={i.id}>
-                    <input
-                      type="checkbox"
-                      checked={ids.includes(i.id)}
-                      onChange={() =>
-                        choose(
-                          ids.includes(i.id)
-                            ? ids.filter((x) => x !== i.id)
-                            : [...ids, i.id],
-                        )
-                      }
-                    />{" "}
-                    {kinds[i.kind]} · {i.name}{" "}
-                    {p.items.some((v) => v.id === i.id) && "• совпадение"}
-                  </label>
-                ))}
+                    </p>
+                    <select
+                      value={+replace}
+                      onChange={(e) => overwrite(!!+e.target.value)}
+                    >
+                      <option value="0">Сохранить местные версии</option>
+                      <option value="1">
+                        Заменить совпадения, включая зависимости
+                      </option>
+                    </select>
+                    <button
+                      disabled={!ids.length}
+                      onClick={async () => {
+                        try {
+                          const result = merge(p, incoming, ids, replace);
+                          if (
+                            confirm(
+                              "Объединить? Ошибок после слияния • " +
+                                check(result).filter((e) => !e.warn).length,
+                            )
+                          ) {
+                            await backup(p);
+                            update(result);
+                            go(simple ? 0 : -1);
+                            notify("Объединено");
+                          }
+                        } catch (e) {
+                          alert(String(e));
+                        }
+                      }}
+                    >
+                      Объединить ({ids.length})
+                    </button>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={ids.length === incoming.items.length}
+                        onChange={(e) =>
+                          choose(
+                            e.target.checked
+                              ? incoming.items.map((i) => i.id)
+                              : [],
+                          )
+                        }
+                      />{" "}
+                      Все
+                    </label>
+                    {incoming.items.map((i) => (
+                      <label key={i.id}>
+                        <input
+                          type="checkbox"
+                          checked={ids.includes(i.id)}
+                          onChange={() =>
+                            choose(
+                              ids.includes(i.id)
+                                ? ids.filter((x) => x !== i.id)
+                                : [...ids, i.id],
+                            )
+                          }
+                        />{" "}
+                        {kinds[i.kind]} · {i.name}{" "}
+                        {p.items.some((v) => v.id === i.id) && "• совпадение"}
+                      </label>
+                    ))}
+                  </>
+                )}
               </>
             )}
           </section>
